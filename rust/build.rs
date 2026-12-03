@@ -2,48 +2,8 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-// Minimal self-contained headers for bindgen. They rely only on clang's
-// builtin target macros (__SIZE_TYPE__, __INTxx_TYPE__), so the widths always
-// match the compilation target without needing any libc/sysroot.
-const STDDEF_STUB: &str = "#pragma once\ntypedef __SIZE_TYPE__ size_t;\n";
-const STDINT_STUB: &str = "#pragma once\n\
-typedef __INT8_TYPE__ int8_t;\n\
-typedef __INT16_TYPE__ int16_t;\n\
-typedef __INT32_TYPE__ int32_t;\n\
-typedef __INT64_TYPE__ int64_t;\n\
-typedef __UINT8_TYPE__ uint8_t;\n\
-typedef __UINT16_TYPE__ uint16_t;\n\
-typedef __UINT32_TYPE__ uint32_t;\n\
-typedef __UINT64_TYPE__ uint64_t;\n\
-typedef __INTPTR_TYPE__ intptr_t;\n\
-typedef __UINTPTR_TYPE__ uintptr_t;\n";
-
-#[derive(Debug)]
-struct BindgenCallbacks {
-    out_dir: PathBuf,
-}
-
-impl bindgen::callbacks::ParseCallbacks for BindgenCallbacks {
-    fn header_file(&self, filename: &str) {
-        self.include_file(filename);
-    }
-
-    fn include_file(&self, filename: &str) {
-        // becuase we have to write libclang header for docs generation, but because we write it on
-        // every build we invalidate the cargo builds on our own, so we want to avoid listing those
-        // files in rerun-if-changed intrinsic
-        if !std::path::Path::new(filename).starts_with(&self.out_dir) {
-            println!("cargo:rerun-if-changed={filename}");
-        }
-    }
-
-    fn read_env_var(&self, key: &str) {
-        println!("cargo:rerun-if-env-changed={key}");
-    }
-}
-
 fn main() {
-    // docs.rs sets this env var; skip native build since Zig isn't available there
+    // docs.rs has no Zig and needs no library: the bindings are committed.
     if env::var("DOCS_RS").is_ok() {
         return;
     }
@@ -77,13 +37,6 @@ fn main() {
         );
     };
 
-    let header_path = zlob_root.join("include/zlob.h");
-
-    if !header_path.exists() {
-        panic!("Cannot find zlob header at {}", header_path.display());
-    }
-
-    println!("cargo:rerun-if-changed={}", header_path.display());
     println!(
         "cargo:rerun-if-changed={}",
         zlob_root.join(zig_src_dir).display()
@@ -94,55 +47,30 @@ fn main() {
     );
 
     let target = env::var("TARGET").unwrap();
-    let host = env::var("HOST").unwrap();
 
-    // zlob.h only needs size_t and the fixed-width integer types.
-    // Instead of relying on the target's libc/toolchain headers which will be missing
-    // in case of real cross compilation and docs generation
-    let stub_dir = out_dir.join("bindgen-stubs");
-    std::fs::create_dir_all(&stub_dir).expect("create bindgen stub dir");
-    std::fs::write(stub_dir.join("stddef.h"), STDDEF_STUB).expect("write stddef stub");
-    std::fs::write(stub_dir.join("stdint.h"), STDINT_STUB).expect("write stdint stub");
-
-    let mut builder = bindgen::Builder::default()
-        .header(header_path.to_str().unwrap())
-        .clang_arg("-nostdinc")
-        .clang_arg(format!("-I{}", stub_dir.display()))
-        .use_core()
-        .generate_comments(false)
-        .default_macro_constant_type(bindgen::MacroTypeVariation::Signed)
-        .parse_callbacks(Box::new(BindgenCallbacks {
-            out_dir: out_dir.clone(),
-        }));
-
-    // Give clang the target triple so integer/pointer widths match the target.
-    // The triple must be one libclang can parse — Rust micro-arch suffixes
-    // like the `gc` in `riscv64gc-...` are not valid clang arch names.
-    if target != host {
-        builder = builder.clang_arg(format!("--target={}", rust_target_to_clang(&target)));
-    }
-
-    let bindings = builder.generate().unwrap_or_else(|e| {
-        panic!(
-            "Unable to generate bindings from {}: {:?}",
-            header_path.display(),
-            e
-        )
-    });
-
-    bindings
-        .write_to_file(out_dir.join("zlob_bindings.rs"))
-        .expect("Couldn't write bindings!");
+    // A prebuilt library needs no Zig. Without one, compile from source.
+    let in_checkout = zig_src_dir == "src";
+    let no_prebuilt = match prebuilt_library(&target, in_checkout) {
+        Ok(lib_dir) => {
+            println!("cargo:rustc-link-search=native={}", lib_dir.display());
+            println!("cargo:rustc-link-lib=static=zlob");
+            return;
+        }
+        Err(why) => why,
+    };
 
     println!("cargo:rerun-if-env-changed=ZIG");
     let zig = env::var("ZIG").unwrap_or_else(|_| "zig".to_string());
-    let zig_version = Command::new(&zig)
+    let zig_works = Command::new(&zig)
         .arg("version")
         .output()
-        .expect("Failed to find zig. Please install zig or set the ZIG environment variable.");
-
-    if !zig_version.status.success() {
-        panic!("Failed to run zig. Please ensure zig is installed and accessible.");
+        .is_ok_and(|o| o.status.success());
+    if !zig_works {
+        panic!(
+            "zlob has no prebuilt library to use ({no_prebuilt}) and cannot run `{zig}` to \
+             compile it.\nInstall Zig 0.17.1 or newer from https://ziglang.org/download/ or \
+             set ZIG to the compiler path."
+        );
     }
 
     // Windows note: "native" would also resolve to GNU/MinGW ABI (Zig ships
@@ -151,8 +79,7 @@ fn main() {
     // regardless.
     let zig_target = rust_target_to_zig(&target);
 
-    // allow to ovveride the cpu to a specific architecture e.g. x86_64v3 for AVX2
-    println!("cargo:rerun-if-env-changed=ZLOB_ZIG_CPU");
+    // Allow overriding the baseline CPU when compiling from source.
     let zig_cpu = env::var("ZLOB_ZIG_CPU").ok().filter(|s| !s.is_empty());
 
     let profile = env::var("PROFILE").unwrap();
@@ -257,34 +184,49 @@ fn main() {
     println!("cargo:rustc-link-lib=static=zlob");
 }
 
-/// Map a Rust target triple to one libclang accepts.
+/// Directory of the prebuilt static library for `target`, or the reason to
+/// compile from source instead.
 ///
-/// Rust bakes micro-architecture extensions into the arch component (the `gc`
-/// in `riscv64gc`, `imac` in `riscv32imac`, …) that clang's target parser does
-/// not recognise, so passing the Rust triple straight to `--target=` makes
-/// libclang fail with "unknown target triple". bindgen only needs the base ISA
-/// to fix integer/pointer widths and the builtin `__riscv`/`__riscv_xlen`
-/// macros, so collapse the arch component to its clang-known base and leave the
-/// vendor/os/env components untouched.
-fn rust_target_to_clang(target: &str) -> String {
-    match target.split_once('-') {
-        Some((arch, rest)) => {
-            let clang_arch = if arch.starts_with("riscv32") {
-                "riscv32"
-            } else if arch.starts_with("riscv64") {
-                "riscv64"
-            } else {
-                arch
-            };
-            // Rust spells the Apple simulator env `sim`, clang spells it `simulator`.
-            let rest = match rest.strip_suffix("-sim") {
-                Some(base) => format!("{base}-simulator"),
-                None => rest.to_string(),
-            };
-            format!("{}-{}", clang_arch, rest)
-        }
-        None => target.to_string(),
+/// The library comes from the `zlob-prebuilt-*` crate for the target's OS,
+/// which reports its directory through `links` metadata (`DEP_*_LIB_DIR`).
+///
+/// `ZLOB_BUILD=source` always compiles, `ZLOB_BUILD=prebuilt` fails the build
+/// when there is no prebuilt library. The default uses a prebuilt library when
+/// one exists, except in a git checkout (where the Zig sources may have local
+/// changes) and when `ZLOB_ZIG_CPU` asks for a non-baseline CPU.
+fn prebuilt_library(target: &str, in_checkout: bool) -> Result<PathBuf, String> {
+    println!("cargo:rerun-if-env-changed=ZLOB_BUILD");
+    println!("cargo:rerun-if-env-changed=ZLOB_ZIG_CPU");
+    let mode = env::var("ZLOB_BUILD").unwrap_or_default();
+    let required = match mode.as_str() {
+        "source" => return Err("ZLOB_BUILD=source".into()),
+        "prebuilt" => true,
+        "" | "auto" => false,
+        other => panic!("ZLOB_BUILD must be `auto`, `prebuilt` or `source`, not `{other}`"),
+    };
+
+    let lib_dir = env::vars_os().find_map(|(key, value)| {
+        let key = key.to_str()?;
+        (key.starts_with("DEP_ZLOB_PREBUILT_") && key.ends_with("_LIB_DIR"))
+            .then(|| PathBuf::from(value))
+    });
+    let result = if !required && in_checkout {
+        Err("this is a git checkout".to_string())
+    } else if !required && env::var("ZLOB_ZIG_CPU").is_ok_and(|c| !c.is_empty()) {
+        Err("ZLOB_ZIG_CPU is set and prebuilt libraries use the baseline CPU".to_string())
+    } else if env::var_os("CARGO_FEATURE_PREBUILT").is_none() {
+        Err("the `prebuilt` feature is off".to_string())
+    } else {
+        lib_dir.ok_or(format!("there is no prebuilt library for {target}"))
+    };
+
+    match &result {
+        Err(why) if required => panic!("ZLOB_BUILD=prebuilt, but {why}"),
+        // The fallback is the normal outcome in a checkout.
+        Err(why) if !in_checkout => println!("cargo:warning=zlob: compiling with Zig: {why}"),
+        _ => {}
     }
+    result
 }
 
 fn rust_target_to_zig(target: &str) -> &'static str {
