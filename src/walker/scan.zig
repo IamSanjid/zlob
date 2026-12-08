@@ -50,7 +50,7 @@ pub fn scanDir(sh: *SharedWorkerState, w: *Worker, handle: Handle) WalkError!voi
 // macOS: getattrlistbulk (with metadata) / getdirentries64 (without)
 // ---------------------------------------------------------------------------
 
-fn scanDarwin(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkError!void {
+fn scanDarwin(sh: *SharedWorkerState, w: *Worker, fd: std.Io.File.Handle) WalkError!void {
     if (comptime !darwin.supported) unreachable;
     // if we don't need meta use getdirentries64 backend
     if (!sh.options.meta.any()) {
@@ -68,7 +68,7 @@ fn scanDarwin(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkError!void
     }
 }
 
-fn scanDarwinNoMeta(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkError!void {
+fn scanDarwinNoMeta(sh: *SharedWorkerState, w: *Worker, fd: std.Io.File.Handle) WalkError!void {
     if (comptime !darwin.supported) unreachable;
     var it = darwin.DirEntries.init(fd, w.io_buf);
     while (it.next() catch return error.ReadFailed) |entry| {
@@ -83,7 +83,7 @@ fn scanDarwinNoMeta(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkErro
 }
 
 /// readdir+fstatat fallback for filesystems without getattrlistbulk support.
-fn scanPosixFallback(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkError!void {
+fn scanPosixFallback(sh: *SharedWorkerState, w: *Worker, fd: std.Io.File.Handle) WalkError!void {
     if (comptime !(is_posix_backend and builtin.os.tag != .linux)) unreachable;
     // fdopendir takes ownership of the fd; iterate on a dup so the caller's fd
     // stays valid for openat() of children.
@@ -127,7 +127,7 @@ fn scanPosixFallback(sh: *SharedWorkerState, w: *Worker, fd: posix.fd_t) WalkErr
 }
 
 /// fstatat just to recover the kind of a DT_UNKNOWN entry.
-fn statKind(fd: posix.fd_t, name: []const u8) ?EntryKind {
+fn statKind(fd: std.Io.File.Handle, name: []const u8) ?EntryKind {
     if (name.len > NAME_MAX) return null;
     var name_z: [NAME_BUF:0]u8 = undefined;
     @memcpy(name_z[0..name.len], name);

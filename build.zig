@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const Translator = @import("translate_c").Translator;
+
 // Parse version from build.zig.zon at comptime (single source of truth)
 const zon = @import("build.zig.zon");
 const version_string: []const u8 = zon.version;
@@ -113,8 +115,9 @@ pub fn build(b: *std.Build) void {
     });
 
     // Translate the public header once for flags and C ABI checks.
-    const c_header = b.addTranslateC(.{
-        .root_source_file = b.path("include/zlob.h"),
+    const translate_c = b.dependency("translate_c", .{});
+    const c_header: Translator = .init(b, translate_c, .{
+        .c_source_file = b.path("include/zlob.h"),
         .target = target,
         .optimize = optimize,
         .link_libc = use_libc,
@@ -123,7 +126,7 @@ pub fn build(b: *std.Build) void {
         // Keep Clang's stdint.h self-contained when there is no target libc.
         c_header.defineCMacro("__STDC_HOSTED__", "0");
     }
-    const c_header_mod = c_header.createModule();
+    const c_header_mod = c_header.mod;
 
     // Flags module (canonical source of all ZLOB_* constants)
     const flags_mod = b.addModule("zlob_flags", .{

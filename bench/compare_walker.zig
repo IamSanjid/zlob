@@ -58,7 +58,7 @@ fn runBenchmark(io: std.Io, allocator: std.mem.Allocator, test_path: []const u8,
         var dir = try std.Io.Dir.cwd().openDir(io, test_path, .{ .iterate = true });
         defer dir.close(io);
         var w = try dir.walk(allocator);
-        defer w.deinit();
+        defer w.deinit(io);
         var count: usize = 0;
         while (try w.next(io)) |_| count += 1;
         const end = std.Io.Timestamp.now(io, .awake);

@@ -56,13 +56,13 @@ else if (is_windows_backend)
 else
     std.Io.Dir;
 
-pub const AT_FDCWD: posix.fd_t = switch (builtin.os.tag) {
+pub const AT_FDCWD: std.Io.File.Handle = switch (builtin.os.tag) {
     .linux => linux.AT.FDCWD,
     .windows => undefined, // POSIX-only; the Windows backend uses NT handles
     else => std.c.AT.FDCWD,
 };
 
-pub inline fn closeFd(fd: posix.fd_t) void {
+pub inline fn closeFd(fd: std.Io.File.Handle) void {
     switch (builtin.os.tag) {
         .linux => _ = linux.close(fd),
         .windows => {}, // POSIX-only; the Windows backend closes NT handles

@@ -365,12 +365,12 @@ pub const GitIgnore = struct {
         defer patterns_list.deinit();
         var wildcard_list = PatternList.init(allocator);
         defer wildcard_list.deinit();
-        var literal_dirs = StringHashMap.init(allocator);
-        errdefer literal_dirs.deinit();
-        var literal_files = StringHashMap.init(allocator);
-        errdefer literal_files.deinit();
-        var anchored_literal_paths = StringHashMap.init(allocator);
-        errdefer anchored_literal_paths.deinit();
+        var literal_dirs = StringHashMap.empty;
+        errdefer literal_dirs.deinit(allocator);
+        var literal_files = StringHashMap.empty;
+        errdefer literal_files.deinit(allocator);
+        var anchored_literal_paths = StringHashMap.empty;
+        errdefer anchored_literal_paths.deinit(allocator);
         var anchored_literal_dir_list = PatternList.init(allocator);
         defer anchored_literal_dir_list.deinit();
         var suffix_list = PatternList.init(allocator);
@@ -407,7 +407,7 @@ pub const GitIgnore = struct {
                     if (pattern.dir_only) {
                         try anchored_literal_dir_list.append(pattern);
                     } else {
-                        try anchored_literal_paths.put(pattern.text, match);
+                        try anchored_literal_paths.put(allocator, pattern.text, match);
                     }
                 } else if (pattern.is_literal and !pattern.anchored) {
                     const match = PatternMatch{
@@ -416,9 +416,9 @@ pub const GitIgnore = struct {
                         .index = index,
                     };
                     if (pattern.dir_only) {
-                        try literal_dirs.put(pattern.text, match);
+                        try literal_dirs.put(allocator, pattern.text, match);
                     } else {
-                        try literal_files.put(pattern.text, match);
+                        try literal_files.put(allocator, pattern.text, match);
                     }
                 } else if (pattern.suffix != null) {
                     try suffix_list.append(pattern);
@@ -536,7 +536,7 @@ pub const GitIgnore = struct {
             .has_double_star_wildcards = has_ds_wildcards,
             .allocator = allocator,
             .sources = sources,
-            .dir_cache = std.StringHashMap(bool).init(allocator),
+            .dir_cache = std.StringHashMap(bool).empty,
         };
     }
 
@@ -1153,7 +1153,7 @@ pub const GitIgnore = struct {
     fn cacheResult(self: *Self, path: []const u8, should_skip: bool) void {
         // Duplicate the key since it may point to a temporary stack buffer
         const key_copy = self.allocator.dupe(u8, path) catch return;
-        self.dir_cache.put(key_copy, should_skip) catch {
+        self.dir_cache.put(self.allocator, key_copy, should_skip) catch {
             self.allocator.free(key_copy);
         };
     }
@@ -1166,11 +1166,11 @@ pub const GitIgnore = struct {
         while (cache_iter.next()) |key| {
             self.allocator.free(key.*);
         }
-        self.dir_cache.deinit();
+        self.dir_cache.deinit(self.allocator);
 
-        self.literal_dirs.deinit();
-        self.literal_files.deinit();
-        self.anchored_literal_paths.deinit();
+        self.literal_dirs.deinit(self.allocator);
+        self.literal_files.deinit(self.allocator);
+        self.anchored_literal_paths.deinit(self.allocator);
 
         // Free pre-split pattern segments (only wildcard_patterns has them).
         for (self.wildcard_patterns) |p| {

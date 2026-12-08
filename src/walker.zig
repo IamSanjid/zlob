@@ -236,7 +236,7 @@ inline fn keyFromStatx(stx: std.os.linux.Statx) InodeKey {
 
 /// Best-effort fstat on an open dir fd to obtain (dev, ino). Returns null
 /// when libc is unavailable on the target or the stat call fails.
-fn statFd(fd: std.posix.fd_t) ?InodeKey {
+fn statFd(fd: std.Io.File.Handle) ?InodeKey {
     if (builtin.os.tag == .linux) {
         var stx: std.os.linux.Statx = undefined;
         const rc = std.os.linux.statx(fd, "", std.os.linux.AT.EMPTY_PATH, linux_statx_mask, &stx);
@@ -255,7 +255,7 @@ const ResolvedSym = struct { is_dir: bool, key: InodeKey };
 /// Best-effort stat(FOLLOW) on a symlink. Used as a pre-flight before
 /// openat() so we can skip non-dir targets and detected cycles without
 /// paying for the open+close round-trip.
-fn statAtFollow(dir_fd: std.posix.fd_t, name_z: [*:0]const u8) ?ResolvedSym {
+fn statAtFollow(dir_fd: std.Io.File.Handle, name_z: [*:0]const u8) ?ResolvedSym {
     if (builtin.os.tag == .linux) {
         var stx: std.os.linux.Statx = undefined;
         // flags = 0 → follow symlinks (no AT.SYMLINK_NOFOLLOW).
@@ -272,7 +272,7 @@ fn statAtFollow(dir_fd: std.posix.fd_t, name_z: [*:0]const u8) ?ResolvedSym {
 
 /// Kind of a dirent whose d_type is DT_UNKNOWN, from one lstat. Unknown
 /// stays unknown when the stat fails.
-fn statKindNoFollow(dir_fd: std.posix.fd_t, name_z: [:0]const u8) EntryKind {
+fn statKindNoFollow(dir_fd: std.Io.File.Handle, name_z: [:0]const u8) EntryKind {
     if (builtin.os.tag == .linux) {
         var stx: std.os.linux.Statx = undefined;
         const rc = std.os.linux.statx(dir_fd, name_z.ptr, std.os.linux.AT.SYMLINK_NOFOLLOW, std.os.linux.STATX{ .TYPE = true }, &stx);
@@ -549,7 +549,7 @@ const RecursiveGetdents64Walker = if (builtin.os.tag != .linux) struct {} else s
     // multiples, so record starts stay 8-aligned); items point at the
     // NUL-terminated names inside those records, so nothing is copied.
     sorted_items: std.ArrayList(SortedItem),
-    sorted_dirents: std.ArrayListAligned(u8, .@"8"),
+    sorted_dirents: std.array_list.Aligned(u8, .@"8"),
     levels: std.ArrayList(SortedLevel),
 
     pub const supports_sorted = true;
@@ -717,7 +717,7 @@ const RecursiveGetdents64Walker = if (builtin.os.tag != .linux) struct {} else s
             .current_entry = undefined,
             .finished = false,
             .sorted_items = std.ArrayList(SortedItem).empty,
-            .sorted_dirents = std.ArrayListAligned(u8, .@"8").empty,
+            .sorted_dirents = std.array_list.Aligned(u8, .@"8").empty,
             .levels = std.ArrayList(SortedLevel).empty,
         };
     }
