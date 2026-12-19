@@ -33,8 +33,8 @@
     // internet connectivity.
     .dependencies = .{
         .translate_c = .{
-            .url = "git+https://github.com/IamSanjid/translate-c.git#5bc7642cf699167a6b0b883ee48fd3395ed36f5a",
-            .hash = "translate_c-3.0.0-dev.2-Q_BUWgtpBwCvmPgFxGoRxKXSjG4ob90DwWKNQsyEcM_K",
+            .url = "git+https://github.com/IamSanjid/translate-c.git#5420cb2eb99669345f3f9d6627d4be874b5729fe",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWsBrBwC38DFiB2sIkFnS10dQpnsBPRav3ggw8sdW",
         },
     },
     .paths = .{
